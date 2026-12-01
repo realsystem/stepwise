@@ -14,7 +14,7 @@ nothing has been tested against the real Google, Drive or Health Connect service
 |---|---|
 | `assembleDebug` | success, 83.7 MB debug APK (unshrunk) |
 | `testDebugUnitTest` | success: 169 tests, 0 failures |
-| `lintDebug` | success: 0 errors (4 warnings: newer Kotlin version available, `screenWidthDp` use, protected-broadcast receiver note, deprecated Vico call) |
+| `lintDebug` | success: 0 errors (4 warnings: newer Kotlin version available for two plugins, `screenWidthDp` use, protected-broadcast receiver note). The Kotlin compiler also reports a deprecated Vico `columnSeries` call and deprecated `hiltViewModel` imports |
 | `assembleDebugAndroidTest` | success (compiled, not run) |
 | `assembleRelease` | success, 5.4 MB, **unsigned** (no keystore here), R8 on |
 | `bundleRelease` | success, 6.9 MB AAB, **unsigned** |
