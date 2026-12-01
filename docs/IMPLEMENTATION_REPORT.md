@@ -5,8 +5,10 @@ Date: 2026-11-30. Version 0.1.0.
 ## Summary
 
 The repository was empty, so Stepwise was built from scratch (see [AUDIT.md](AUDIT.md)). All features in the brief are
-implemented in code, with automated tests for the business logic. **Nothing has been run on a phone or emulator**, and
-nothing has been tested against the real Google, Drive or Health Connect services. Those are the open items.
+implemented in code, with automated tests for the business logic. On 2026-11-30 the signed, R8-minified release APK was
+installed on a real phone and counted a 150-step walk correctly (the owner's manual test; phone model and Android version
+not recorded). Nothing else has been run on a device, and nothing has been tested against the real Google, Drive or
+Health Connect services. Those are the open items.
 
 ## Build results (this PC, 2026-11-30)
 
