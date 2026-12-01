@@ -13,7 +13,8 @@ import app.stepwise.data.StepRepository
 import app.stepwise.domain.NotificationTexts
 import app.stepwise.domain.NotificationType
 import app.stepwise.health.HealthConnectGateway
-import app.stepwise.health.HealthReadResult
+import app.stepwise.health.HealthSync
+import app.stepwise.health.HealthSyncOutcome
 import app.stepwise.platform.Notifier
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -54,16 +55,9 @@ class HealthConnectSyncWorker @AssistedInject constructor(
     private val gateway: HealthConnectGateway,
     private val repository: StepRepository,
 ) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
-        return when (val r = gateway.readRecent()) {
-            is HealthReadResult.Totals -> {
-                repository.applyHealthConnectTotals(r.days)
-                repository.updateSettings { it.copy(healthConnectOrigins = r.origins.joinToString(",")) }
-                Result.success()
-            }
-            HealthReadResult.PermissionMissing, HealthReadResult.Unavailable -> Result.success() // nothing to do until granted
-            is HealthReadResult.Error -> Result.retry()
-        }
+    override suspend fun doWork(): Result = when (HealthSync.run(gateway, repository)) {
+        is HealthSyncOutcome.Synced, HealthSyncOutcome.NeedsPermission, HealthSyncOutcome.Unavailable -> Result.success()
+        HealthSyncOutcome.Retry -> Result.retry()
     }
 }
 
