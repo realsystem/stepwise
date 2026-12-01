@@ -87,6 +87,7 @@ class RemindersViewModel @Inject constructor(
 @Composable
 fun RemindersScreen(canNotify: Boolean, onRequestNotifications: () -> Unit, vm: RemindersViewModel = hiltViewModel()) {
     val ui by vm.state.collectAsStateWithLifecycle()
+    val loc = currentLocale()
     var picking by remember { mutableStateOf<Pair<String, Pair<Int, Int>>?>(null) } // key to (hour, minute)
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -130,7 +131,7 @@ fun RemindersScreen(canNotify: Boolean, onRequestNotifications: () -> Unit, vm: 
                         Text(r.title.ifBlank { ReminderTypes.defaultTitle(r.type) })
                         TextButton(onClick = { picking = "cal:${r.type}" to (r.hour to r.minute) }) {
                             Text("%02d:%02d".format(r.hour, r.minute) + when (r.type) {
-                                ReminderTypes.WEEKLY_REPORT -> ", ${DayOfWeek.of(r.dayValue).getDisplayName(TextStyle.FULL, Locale.getDefault())}"
+                                ReminderTypes.WEEKLY_REPORT -> ", ${DayOfWeek.of(r.dayValue).getDisplayName(TextStyle.FULL, loc)}"
                                 ReminderTypes.MONTHLY_REPORT -> ", day ${r.dayValue}"
                                 else -> ", every day"
                             })

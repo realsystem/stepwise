@@ -156,3 +156,7 @@ fun ConfirmDialog(title: String, body: String, confirm: String, onDismiss: () ->
 }
 
 val ScreenPadding = PaddingValues(16.dp)
+
+/** The user's locale as a composition-aware value (changes when the system locale changes). */
+@Composable
+fun currentLocale(): java.util.Locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]

@@ -17,6 +17,8 @@ import app.stepwise.health.HealthReadResult
 import app.stepwise.platform.Notifier
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @HiltWorker
 class CalendarSyncWorker @AssistedInject constructor(
@@ -30,13 +32,13 @@ class CalendarSyncWorker @AssistedInject constructor(
         if (!account.autoSync && !account.syncReminders) return Result.success()
         var retry = false
         if (account.autoSync) {
-            when (val r = engine.syncDays()) {
+            when (val r = withContext(Dispatchers.IO) { engine.syncDays() }) {
                 is SyncOutcome.Retry -> retry = true
                 is SyncOutcome.Failed, SyncOutcome.NeedsReauth, SyncOutcome.NotConnected, is SyncOutcome.Done -> Unit
             }
         }
         if (account.syncReminders) {
-            if (engine.syncReminders() is SyncOutcome.Retry) retry = true
+            if (withContext(Dispatchers.IO) { engine.syncReminders() } is SyncOutcome.Retry) retry = true
         }
         // Exponential backoff is configured on the request; a temporary failure asks WorkManager to run again.
         return if (retry) Result.retry() else Result.success()

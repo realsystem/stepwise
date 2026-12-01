@@ -215,7 +215,8 @@ private fun AnalyticsCard(s: StatsUi, miles: Boolean) {
     SectionCard {
         Text("Activity by weekday", style = MaterialTheme.typography.titleSmall)
         val order = DayOfWeek.entries
-        StepsChart(order.map { Bar(it.getDisplayName(TextStyle.SHORT, Locale.getDefault()), a.weekdayAverages[it] ?: 0) }, "Average steps")
+        val loc = currentLocale()
+        StepsChart(order.map { Bar(it.getDisplayName(TextStyle.SHORT, loc), a.weekdayAverages[it] ?: 0) }, "Average steps")
         LabelValue("Weekday average", a.weekdayAverage?.let { Fmt.steps(it) } ?: "-")
         LabelValue("Weekend average", a.weekendAverage?.let { Fmt.steps(it) } ?: "-")
     }

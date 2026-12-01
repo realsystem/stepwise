@@ -183,7 +183,7 @@ object Csv {
 
     /** Reads files in the export format (and any CSV with at least the Date and Steps columns). */
     fun parse(text: String): ParseResult {
-        val lines = text.removePrefix("﻿").lines().filter { it.isNotBlank() }
+        val lines = text.removePrefix("\uFEFF").lines().filter { it.isNotBlank() }
         if (lines.isEmpty()) return ParseResult(emptyList(), listOf("The file is empty."))
         val header = lines.first().split(',').map { it.trim().lowercase() }
         val iDate = header.indexOf("date")

@@ -51,6 +51,7 @@ import java.util.Locale
 fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
     val ui by vm.state.collectAsStateWithLifecycle()
     val s = ui.settings
+    val loc = currentLocale()
     var dialog by remember { mutableStateOf<String?>(null) }
     var restoreTarget by remember { mutableStateOf<StoredBackup?>(null) }
 
@@ -76,7 +77,7 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
             LabelValue("Minimum target", g?.minimumSteps?.let { Fmt.steps(it) } ?: "not set")
             val week = GoalResolver.parseWeekdayGoals(g?.weekdayGoals.orEmpty())
             DayOfWeek.entries.forEachIndexed { i, d ->
-                week[i]?.let { LabelValue(d.getDisplayName(TextStyle.FULL, Locale.getDefault()), Fmt.steps(it)) }
+                week[i]?.let { LabelValue(d.getDisplayName(TextStyle.FULL, loc), Fmt.steps(it)) }
             }
             OutlinedButton(onClick = { dialog = "goals" }) { Text("Edit goals") }
             Text("A change applies from today. Earlier days keep the goal they had.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -270,6 +271,7 @@ private fun GoalDialog(ui: SettingsUi, onDismiss: () -> Unit, onSave: (Int, List
     var minimum by remember { mutableStateOf(g?.minimumSteps?.toString().orEmpty()) }
     val initial = GoalResolver.parseWeekdayGoals(g?.weekdayGoals.orEmpty())
     val week = remember { mutableStateOf(initial.map { it?.toString().orEmpty() }) }
+    val loc = currentLocale()
     val d = default.toIntOrNull()
     val valid = d != null && d in 1..200_000 && week.value.all { it.isBlank() || it.toIntOrNull() in 1..200_000 } &&
         (minimum.isBlank() || minimum.toIntOrNull() in 1..200_000)
@@ -282,7 +284,7 @@ private fun GoalDialog(ui: SettingsUi, onDismiss: () -> Unit, onSave: (Int, List
                 NumField("Minimum target (optional)", minimum) { minimum = it }
                 Text("Different goal for a weekday (leave empty to use the default)", style = MaterialTheme.typography.bodySmall)
                 DayOfWeek.entries.forEachIndexed { i, day ->
-                    NumField(day.getDisplayName(TextStyle.FULL, Locale.getDefault()), week.value[i]) { v ->
+                    NumField(day.getDisplayName(TextStyle.FULL, loc), week.value[i]) { v ->
                         week.value = week.value.toMutableList().also { it[i] = v }
                     }
                 }

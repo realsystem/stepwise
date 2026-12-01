@@ -2,6 +2,7 @@ package app.stepwise.backup
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import app.stepwise.data.AppClock
 import app.stepwise.data.Codec
@@ -67,17 +68,17 @@ class SafBackupStore(private val context: Context, treeUri: Uri) : BackupStore {
     }
 
     override fun read(id: String): ByteArray =
-        context.contentResolver.openInputStream(Uri.parse(id))?.use { it.readBytes() } ?: throw IOException("Could not read the backup file.")
+        context.contentResolver.openInputStream(id.toUri())?.use { it.readBytes() } ?: throw IOException("Could not read the backup file.")
 
     override fun finalize(id: String, finalName: String): String {
-        val file = DocumentFile.fromSingleUri(context, Uri.parse(id)) ?: throw IOException("Backup file vanished.")
+        val file = DocumentFile.fromSingleUri(context, id.toUri()) ?: throw IOException("Backup file vanished.")
         root.findFile(finalName)?.delete()
         if (!file.renameTo(finalName)) throw IOException("Could not rename the backup file.")
         return file.uri.toString()
     }
 
     override fun delete(id: String) {
-        DocumentFile.fromSingleUri(context, Uri.parse(id))?.delete()
+        DocumentFile.fromSingleUri(context, id.toUri())?.delete()
     }
 
     override fun list(): List<StoredBackup> = root.listFiles().mapNotNull {
@@ -212,7 +213,7 @@ class BackupStoreFactory(
     private val client: OkHttpClient,
     private val google: GoogleAuthorizer,
 ) {
-    fun folderStore(uri: String): BackupStore = SafBackupStore(context, Uri.parse(uri))
+    fun folderStore(uri: String): BackupStore = SafBackupStore(context, uri.toUri())
 
     suspend fun driveStore(): BackupStore {
         val token = google.driveToken() ?: throw IOException("Google Drive access was not granted.")

@@ -249,9 +249,10 @@ private fun MonthGrid(ui: CalendarUi, vm: CalendarViewModel) {
             Text(ui.month.format(DateTimeFormatter.ofPattern("MMMM yyyy")), style = MaterialTheme.typography.titleMedium)
             IconButton(onClick = { vm.shiftMonth(1) }, enabled = ui.month < YearMonth.now()) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next month") }
         }
+        val loc = currentLocale()
         Row(Modifier.fillMaxWidth()) {
             DayOfWeek.entries.forEach {
-                Text(it.getDisplayName(TextStyle.NARROW, Locale.getDefault()), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall)
+                Text(it.getDisplayName(TextStyle.NARROW, loc), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall)
             }
         }
         val first = ui.month.atDay(1)

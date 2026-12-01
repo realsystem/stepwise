@@ -47,6 +47,8 @@ android {
     lint {
         abortOnError = true
         warningsAsErrors = false
+        // The adaptive-icon folder needs the -v26 qualifier for AAPT even though minSdk is 29.
+        disable += "ObsoleteSdkInt"
     }
 }
 
