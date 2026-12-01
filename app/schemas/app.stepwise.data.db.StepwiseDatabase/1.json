@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "0c38d7a4f35e04d14c0df59b416f8643",
+    "identityHash": "e7eb0881cb1912b88a0bd610f6d73c33",
     "entities": [
       {
         "tableName": "daily_activity",
@@ -373,7 +373,7 @@
       },
       {
         "tableName": "app_settings",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `distanceUnit` TEXT NOT NULL, `weightUnit` TEXT NOT NULL, `themeMode` TEXT NOT NULL, `heightCm` INTEGER NOT NULL, `weightKg` REAL NOT NULL, `sourceStrategy` TEXT NOT NULL, `preferredSource` TEXT NOT NULL, `lowThresholdSteps` INTEGER NOT NULL, `inactivityHours` INTEGER NOT NULL, `backupFrequency` TEXT NOT NULL, `backupTreeUri` TEXT NOT NULL, `backupToDrive` INTEGER NOT NULL, `backupKeep` INTEGER NOT NULL, `lastDataChange` INTEGER NOT NULL, `lastBackupAt` INTEGER NOT NULL, `onboardingDone` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `distanceUnit` TEXT NOT NULL, `weightUnit` TEXT NOT NULL, `themeMode` TEXT NOT NULL, `heightCm` INTEGER NOT NULL, `weightKg` REAL NOT NULL, `sourceStrategy` TEXT NOT NULL, `preferredSource` TEXT NOT NULL, `lowThresholdSteps` INTEGER NOT NULL, `inactivityHours` INTEGER NOT NULL, `backupFrequency` TEXT NOT NULL, `backupTreeUri` TEXT NOT NULL, `backupToDrive` INTEGER NOT NULL, `backupKeep` INTEGER NOT NULL, `lastDataChange` INTEGER NOT NULL, `lastBackupAt` INTEGER NOT NULL, `onboardingDone` INTEGER NOT NULL, `healthConnectOrigins` TEXT NOT NULL, `healthConnectEnabled` INTEGER NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -474,6 +474,18 @@
           {
             "fieldPath": "onboardingDone",
             "columnName": "onboardingDone",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "healthConnectOrigins",
+            "columnName": "healthConnectOrigins",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "healthConnectEnabled",
+            "columnName": "healthConnectEnabled",
             "affinity": "INTEGER",
             "notNull": true
           }
@@ -775,7 +787,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '0c38d7a4f35e04d14c0df59b416f8643')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e7eb0881cb1912b88a0bd610f6d73c33')"
     ]
   }
 }

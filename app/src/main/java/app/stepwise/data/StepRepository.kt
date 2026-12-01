@@ -5,7 +5,9 @@ import app.stepwise.data.db.ActivityGoal
 import app.stepwise.data.db.AppSettings
 import app.stepwise.data.db.CollectionStateEntity
 import app.stepwise.data.db.DailyActivity
+import app.stepwise.data.db.CalendarReminder
 import app.stepwise.data.db.ManualCorrection
+import app.stepwise.data.db.NotificationSettings
 import app.stepwise.data.db.PersonalRecord
 import app.stepwise.data.db.StepSample
 import app.stepwise.data.db.StepwiseDatabase
@@ -47,10 +49,14 @@ class StepRepository @Inject constructor(
     fun observeCorrections() = db.corrections().observeAll()
     fun observeRecords() = db.records().observeAll()
 
+    suspend fun calendarAccount() = db.calendar().account()
+
     suspend fun settings(): AppSettings = db.settings().get() ?: AppSettings()
     suspend fun collection(): CollectionStateEntity = db.collectionState().get() ?: CollectionStateEntity()
     suspend fun day(day: LocalDate): DailyActivity? = daily.get(day.toEpochDay())
     suspend fun allDays(): List<DailyActivity> = daily.all()
+
+    suspend fun currentGoalRow(): ActivityGoal? = db.goals().forDay(clock.today().toEpochDay())
 
     suspend fun goalFor(date: LocalDate): Int = GoalResolver.goalFor(db.goals().all(), date)
 
@@ -126,6 +132,17 @@ class StepRepository @Inject constructor(
     suspend fun reportSensorProblem(available: Boolean, error: String) = db.withTransaction {
         val s = collection()
         db.collectionState().upsert(s.copy(sensorAvailable = available, lastError = error))
+    }
+
+    /**
+     * Steps counted by the sensor since [fromMs], or null when the stored samples cannot answer reliably (no sample
+     * near the start of the window, a reboot in between, or a window that is mostly uncovered).
+     */
+    suspend fun stepsInWindow(fromMs: Long): Long? {
+        val last = db.samples().latest(1).firstOrNull() ?: return null
+        val first = db.samples().latestAtOrBefore(fromMs + 5 * 60_000) ?: return null
+        if (first.bootId != last.bootId || last.timestampMs - first.timestampMs < (last.timestampMs - fromMs) * 8 / 10) return null
+        return (last.cumulative - first.cumulative).coerceAtLeast(0)
     }
 
     suspend fun pruneSamples(keepDays: Int = 30): Int =
@@ -239,6 +256,73 @@ class StepRepository @Inject constructor(
         val now = clock.nowMs()
         db.records().deleteAll()
         db.records().upsertAll(computed.map { (type, v) -> PersonalRecord(type, v.first, v.second, now) })
+    }
+
+    // ----- export, import, restore -----
+
+    suspend fun exportPayload(): StepwisePayload = StepwisePayload(
+        days = daily.all().map { it.toDto() },
+        goals = db.goals().all().map(::goalToDto),
+        corrections = db.corrections().all().map(::correctionToDto),
+        settings = settings().toDto(),
+        notifications = db.notificationSettings().all().map(::notificationToDto),
+        reminders = db.calendar().reminders().map(::reminderToDto),
+    )
+
+    /**
+     * Applies an import. Existing days are kept unless [policy] is OVERWRITE and the day is in
+     * [overwriteDates] (all conflicts when null). Returns the number of days written.
+     */
+    suspend fun importDays(preview: ImportPreview, policy: ConflictPolicy): Int = db.withTransaction {
+        val now = clock.nowMs()
+        val settings = settings()
+        val goals = db.goals().all()
+        val rows = preview.newDays.map { it.toEntity(now) } +
+            if (policy == ConflictPolicy.OVERWRITE) preview.conflicts.map { it.second.toEntity(now) } else emptyList()
+        daily.upsertAll(rows.map { resolve(it, settings, goals, now, refreshGoal = false) })
+        db.settings().upsert(settings.copy(lastDataChange = now))
+        refreshRecordsInTransaction()
+        rows.size
+    }
+
+    /** Restores a full backup. With [replace] all current data is replaced; otherwise only missing days are added. */
+    suspend fun restore(payload: StepwisePayload, replace: Boolean): Int = db.withTransaction {
+        val now = clock.nowMs()
+        val existing = daily.all().associateBy { it.epochDay }
+        if (replace) {
+            daily.deleteAll()
+            db.goals().deleteAll()
+            db.corrections().deleteAll()
+        }
+        val rows = payload.days.map { it.toEntity(now) }.filter { replace || it.epochDay !in existing }
+        daily.upsertAll(rows)
+        if (replace) {
+            payload.goals.forEach {
+                db.goals().upsert(ActivityGoal(LocalDate.parse(it.effectiveFrom).toEpochDay(), it.defaultSteps, it.weekdayGoals, it.minimumSteps))
+            }
+            payload.corrections.forEach {
+                db.corrections().insert(ManualCorrection(epochDay = LocalDate.parse(it.date).toEpochDay(), delta = it.delta,
+                    resultingAdjustment = it.resultingAdjustment, note = it.note, createdAt = it.createdAt))
+            }
+            payload.notifications.forEach {
+                db.notificationSettings().upsert(NotificationSettings(it.type, it.enabled, it.hour, it.minute))
+            }
+            payload.reminders.forEach {
+                db.calendar().upsertReminder(CalendarReminder(it.type, it.enabled, it.hour, it.minute, it.dayValue, it.title))
+            }
+            payload.settings?.let { s ->
+                val cur = settings()
+                db.settings().upsert(cur.copy(
+                    distanceUnit = s.distanceUnit, weightUnit = s.weightUnit, themeMode = s.themeMode, heightCm = s.heightCm,
+                    weightKg = s.weightKg, sourceStrategy = s.sourceStrategy, preferredSource = s.preferredSource,
+                    lowThresholdSteps = s.lowThresholdSteps, inactivityHours = s.inactivityHours,
+                    backupFrequency = s.backupFrequency, backupKeep = s.backupKeep,
+                ))
+            }
+        }
+        db.settings().upsert(settings().copy(lastDataChange = now))
+        refreshRecordsInTransaction()
+        rows.size
     }
 
     suspend fun deleteAllData() {

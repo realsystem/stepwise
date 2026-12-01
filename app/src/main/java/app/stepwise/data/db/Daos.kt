@@ -54,6 +54,9 @@ interface StepSampleDao {
     @Query("SELECT COUNT(*) FROM step_sample")
     suspend fun count(): Int
 
+    @Query("SELECT * FROM step_sample WHERE timestampMs <= :ts ORDER BY timestampMs DESC LIMIT 1")
+    suspend fun latestAtOrBefore(ts: Long): StepSample?
+
     @Query("DELETE FROM step_sample WHERE timestampMs < :before")
     suspend fun deleteOlderThan(before: Long): Int
 

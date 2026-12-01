@@ -119,6 +119,9 @@ data class AppSettings(
     val lastDataChange: Long = 0,
     val lastBackupAt: Long = 0,
     val onboardingDone: Boolean = false,
+    /** Package names of the apps that contributed to the last Health Connect read (source attribution). */
+    val healthConnectOrigins: String = "",
+    val healthConnectEnabled: Boolean = false,
 )
 
 @Entity(tableName = "calendar_account")
