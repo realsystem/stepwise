@@ -33,6 +33,7 @@ import org.robolectric.annotation.Config
 class UiSmokeTest {
     @get:Rule(order = 0) val hilt = HiltAndroidRule(this)
     @get:Rule(order = 1) val compose = createEmptyComposeRule()
+    @javax.inject.Inject lateinit var db: app.stepwise.data.db.StepwiseDatabase
 
     @Before
     fun setUp() {
@@ -69,6 +70,36 @@ class UiSmokeTest {
         compose.onNodeWithText("All").performClick()
         compose.waitForIdle()
     }
+
+    private fun seed(daysBack: Int, step: Int = 1) {
+        val today = java.time.LocalDate.now().toEpochDay()
+        kotlinx.coroutines.runBlocking {
+            for (i in 0 until daysBack step step) {
+                val steps = 3000L + (i * 137L) % 9000
+                db.daily().upsert(app.stepwise.data.db.DailyActivity(epochDay = today - i, sensorSteps = steps, totalSteps = steps, sensorTracked = true, goalReached = steps >= 10_000))
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun walkThroughPeriods() {
+        compose.onAllNodesWithText("Statistics")[0].performClick()
+        listOf("Month", "Year", "All", "Week").forEach {
+            compose.onNodeWithText(it).performClick()
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(1_500)
+            compose.waitForIdle()
+        }
+    }
+
+    @Test
+    fun statisticsYearAndAllWithAFewDaysOfData() { seed(5); walkThroughPeriods() }
+
+    @Test
+    fun statisticsYearAndAllWithSeveralMonthsOfData() { seed(200); walkThroughPeriods() }
+
+    @Test
+    fun statisticsYearAndAllWithSeveralYearsOfData() { seed(1200, 3); walkThroughPeriods() }
 
     @Test
     fun remindersListsAllNineNotificationTypes() {

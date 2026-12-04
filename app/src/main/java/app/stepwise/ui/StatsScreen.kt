@@ -257,7 +257,13 @@ fun StepsChart(bars: List<Bar>, seriesName: String) {
     }
     val labels = bars.map { it.label }
     val formatter = remember(labels) {
-        CartesianValueFormatter { _, value, _ -> labels.getOrElse(value.toInt()) { "" } }
+        // Vico throws on a blank label. While the labels and the chart data are briefly out of step (for example when
+        // the period changes from 30 day bars to 12 month bars), or when a locale gives an empty short name, fall back
+        // to the position number.
+        CartesianValueFormatter { _, value, _ ->
+            val i = value.toInt()
+            labels.getOrNull(i)?.takeIf { it.isNotBlank() } ?: (i + 1).toString()
+        }
     }
     CartesianChartHost(
         chart = rememberCartesianChart(
