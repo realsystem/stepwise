@@ -124,7 +124,6 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
             when (ui.healthStatus) {
                 HealthConnectStatus.AVAILABLE -> {
                     LabelValue("Health Connect", if (ui.healthGranted) "permission granted" else "permission needed")
-                    if (s.healthConnectOrigins.isNotEmpty()) LabelValue("Data from", s.healthConnectOrigins.replace(",", ", "))
                     if (!ui.healthGranted) Button(onClick = { healthPermission.launch(vm.healthPermissions()) }) { Text("Allow reading steps") }
                     else OutlinedButton(onClick = vm::syncHealthNow) { Text("Sync now") }
                     Text("Stepwise only reads steps from Health Connect. It never writes to it. Recent history (about 30 days) is available.", style = MaterialTheme.typography.bodySmall)
