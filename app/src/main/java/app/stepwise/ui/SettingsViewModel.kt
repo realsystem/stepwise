@@ -18,6 +18,7 @@ import app.stepwise.data.ImportPreview
 import app.stepwise.data.InvalidDocumentException
 import app.stepwise.data.StepRepository
 import app.stepwise.data.db.ActivityGoal
+import app.stepwise.data.db.AppEvent
 import app.stepwise.data.db.AppSettings
 import app.stepwise.data.db.BackupMetadata
 import app.stepwise.data.db.ManualCorrection
@@ -92,6 +93,17 @@ class SettingsViewModel @Inject constructor(
     // ---- settings
 
     fun update(transform: (AppSettings) -> AppSettings) = viewModelScope.launch { repo.updateSettings(transform) }
+
+    val events: StateFlow<List<AppEvent>> = db.events().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Turning advanced mode off also forgets the log, so nothing is kept that the user cannot see. */
+    fun setAdvancedMode(on: Boolean) = viewModelScope.launch {
+        repo.updateSettings { it.copy(advancedMode = on) }
+        if (!on) db.events().deleteAll()
+    }
+
+    fun clearEvents() = viewModelScope.launch { db.events().deleteAll() }
 
     /** Body data and source strategy change derived values, so rows are recomputed afterwards. */
     fun updateAndRecompute(transform: (AppSettings) -> AppSettings) = viewModelScope.launch {

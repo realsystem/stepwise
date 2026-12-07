@@ -1,5 +1,6 @@
 package app.stepwise.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -122,6 +123,8 @@ data class AppSettings(
     /** Package names of the apps that contributed to the last Health Connect read (source attribution). */
     val healthConnectOrigins: String = "",
     val healthConnectEnabled: Boolean = false,
+    /** Advanced mode: extra diagnostics such as the activity log. Off by default. */
+    @ColumnInfo(defaultValue = "0") val advancedMode: Boolean = false,
 )
 
 @Entity(tableName = "calendar_account")
@@ -190,3 +193,24 @@ data class BackupMetadata(
     val schemaVersion: Int,
     val error: String = "",
 )
+
+/**
+ * One line of the advanced-mode activity log. Only written while advanced mode is on, kept for [RETENTION_DAYS] days.
+ * [kind] leaves room for other event sources later; today it is always NOTIFICATION.
+ */
+@Entity(tableName = "app_event")
+data class AppEvent(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val at: Long,
+    val kind: String,
+    val title: String,
+    val text: String,
+    /** False when Android was not allowing the app to show the notification. */
+    val delivered: Boolean = true,
+) {
+    companion object {
+        const val KIND_NOTIFICATION = "NOTIFICATION"
+        const val RETENTION_DAYS = 7
+        const val MAX_ROWS = 500
+    }
+}

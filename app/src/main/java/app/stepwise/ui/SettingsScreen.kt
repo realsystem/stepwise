@@ -36,6 +36,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.stepwise.backup.StoredBackup
 import app.stepwise.data.ConflictPolicy
+import app.stepwise.data.db.AppEvent
 import app.stepwise.data.db.AppSettings
 import app.stepwise.domain.GoalResolver
 import app.stepwise.domain.Metrics
@@ -182,6 +183,45 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
                     Fmt.date(LocalDate.ofEpochDay(c.epochDay)),
                     (if (c.delta >= 0) "+" else "") + Fmt.steps(c.delta) + if (c.note.isNotBlank()) "  ${c.note}" else "",
                 )
+            }
+        }
+
+        // ---- advanced mode
+        SectionCard {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f)) {
+                    Text("Advanced mode", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Extra tools for troubleshooting. Off by default.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = s.advancedMode, onCheckedChange = vm::setAdvancedMode)
+            }
+            if (s.advancedMode) {
+                val events by vm.events.collectAsStateWithLifecycle()
+                Text("Notification log", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Notifications this app has sent in the last ${AppEvent.RETENTION_DAYS} days, newest first. Only recorded while advanced mode is on. It stays on this device.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (events.isEmpty()) {
+                    Text("Nothing recorded yet.", style = MaterialTheme.typography.bodyMedium)
+                } else {
+                    val fmt = remember { java.time.format.DateTimeFormatter.ofLocalizedDateTime(java.time.format.FormatStyle.MEDIUM, java.time.format.FormatStyle.SHORT) }
+                    events.forEach { e ->
+                        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                            Text(
+                                java.time.Instant.ofEpochMilli(e.at).atZone(java.time.ZoneId.systemDefault()).format(fmt) +
+                                    if (e.delivered) "" else "  (blocked by Android settings)",
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(e.title, style = MaterialTheme.typography.bodyLarge)
+                            Text(e.text, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    OutlinedButton(onClick = vm::clearEvents) { Text("Clear log") }
+                }
             }
         }
 

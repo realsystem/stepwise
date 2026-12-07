@@ -232,6 +232,21 @@ class Notifier @Inject constructor(
         NotificationManagerCompat.from(context).notify(type.ordinal + 1, n)
     }
 
+    /** Advanced mode only: keeps a week of what the app tried to show, so a missed message can be looked up. */
+    private suspend fun record(type: NotificationType, content: NotificationContent) {
+        if (db.settings().get()?.advancedMode != true) return
+        val now = clock.nowMs()
+        val events = db.events()
+        events.insert(
+            app.stepwise.data.db.AppEvent(
+                at = now, kind = app.stepwise.data.db.AppEvent.KIND_NOTIFICATION,
+                title = content.title, text = content.text, delivered = canPost(),
+            ),
+        )
+        events.deleteOlderThan(now - app.stepwise.data.db.AppEvent.RETENTION_DAYS * 86_400_000L)
+        events.trimTo(app.stepwise.data.db.AppEvent.MAX_ROWS)
+    }
+
     /**
      * Posts a notification once per [key]. The check and the mark happen on the same stored row, so a repeated
      * worker run (or a retry after a crash) cannot send a duplicate.
@@ -244,6 +259,7 @@ class Notifier @Inject constructor(
             (settings ?: app.stepwise.data.db.NotificationSettings(type.name, type.defaultEnabled, type.defaultHour, type.defaultMinute))
                 .copy(lastSentKey = key),
         )
+        record(type, content)
         post(type, content)
         return true
     }

@@ -228,3 +228,21 @@ interface BackupDao {
     @Query("DELETE FROM backup_metadata")
     suspend fun deleteAll()
 }
+
+@Dao
+interface AppEventDao {
+    @Insert
+    suspend fun insert(e: AppEvent)
+
+    @Query("SELECT * FROM app_event ORDER BY at DESC, id DESC")
+    fun observeAll(): Flow<List<AppEvent>>
+
+    @Query("DELETE FROM app_event WHERE at < :before")
+    suspend fun deleteOlderThan(before: Long)
+
+    @Query("DELETE FROM app_event WHERE id NOT IN (SELECT id FROM app_event ORDER BY at DESC, id DESC LIMIT :keep)")
+    suspend fun trimTo(keep: Int)
+
+    @Query("DELETE FROM app_event")
+    suspend fun deleteAll()
+}
