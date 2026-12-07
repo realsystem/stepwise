@@ -1,5 +1,6 @@
 package app.stepwise.backup
 
+import app.stepwise.data.readBounded
 import android.content.Context
 import android.net.Uri
 import androidx.core.net.toUri
@@ -68,7 +69,7 @@ class SafBackupStore(private val context: Context, treeUri: Uri) : BackupStore {
     }
 
     override fun read(id: String): ByteArray =
-        context.contentResolver.openInputStream(id.toUri())?.use { it.readBytes() } ?: throw IOException("Could not read the backup file.")
+        context.contentResolver.openInputStream(id.toUri())?.use { it.readBounded() } ?: throw IOException("Could not read the backup file.")
 
     override fun finalize(id: String, finalName: String): String {
         val file = DocumentFile.fromSingleUri(context, id.toUri()) ?: throw IOException("Backup file vanished.")
@@ -113,21 +114,21 @@ class DriveBackupStore(
     }
 
     override fun read(id: String): ByteArray {
-        val req = Request.Builder().url("$baseUrl/drive/v3/files/$id?alt=media").build()
+        val req = Request.Builder().url("$baseUrl/drive/v3/files/${android.net.Uri.encode(id)}?alt=media").build()
         return client.newCall(req.newBuilder().header("Authorization", "Bearer ${token()}").build()).execute().use { r ->
             if (!r.isSuccessful) throw IOException("Google Drive error ${r.code}")
-            r.body?.bytes() ?: ByteArray(0)
+            r.body?.byteStream()?.use { it.readBounded() } ?: ByteArray(0)
         }
     }
 
     override fun finalize(id: String, finalName: String): String {
         val body = """{"name":"$finalName"}""".toRequestBody("application/json; charset=utf-8".toMediaType())
-        execute(Request.Builder().url("$baseUrl/drive/v3/files/$id?fields=id").patch(body).build())
+        execute(Request.Builder().url("$baseUrl/drive/v3/files/${android.net.Uri.encode(id)}?fields=id").patch(body).build())
         return id
     }
 
     override fun delete(id: String) {
-        execute(Request.Builder().url("$baseUrl/drive/v3/files/$id").delete().build())
+        execute(Request.Builder().url("$baseUrl/drive/v3/files/${android.net.Uri.encode(id)}").delete().build())
     }
 
     override fun list(): List<StoredBackup> {

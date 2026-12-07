@@ -10,6 +10,7 @@ import app.stepwise.backup.BackupStoreFactory
 import app.stepwise.backup.StoredBackup
 import app.stepwise.data.AppClock
 import app.stepwise.data.Codec
+import app.stepwise.data.readBounded
 import app.stepwise.data.ConflictPolicy
 import app.stepwise.data.Csv
 import app.stepwise.data.ImportPlanner
@@ -143,7 +144,7 @@ class SettingsViewModel @Inject constructor(
         busy.value = true
         try {
             val text = withContext(Dispatchers.IO) {
-                context.contentResolver.openInputStream(uri)?.use { String(it.readBytes(), Charsets.UTF_8) } ?: throw IOException("Could not read the file.")
+                context.contentResolver.openInputStream(uri)?.use { String(it.readBounded(), Charsets.UTF_8) } ?: throw IOException("Could not read the file.")
             }
             val existing = repo.allDays()
             preview.value = if (text.trimStart().startsWith("{")) {

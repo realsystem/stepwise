@@ -227,6 +227,7 @@ class Notifier @Inject constructor(
             .setContentIntent(open)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .build()
         NotificationManagerCompat.from(context).notify(type.ordinal + 1, n)
     }

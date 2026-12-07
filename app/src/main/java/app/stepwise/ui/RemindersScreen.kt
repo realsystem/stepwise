@@ -105,7 +105,7 @@ fun RemindersScreen(canNotify: Boolean, onRequestNotifications: () -> Unit, vm: 
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             ui.notifications.forEach { n ->
-                val type = NotificationType.valueOf(n.type)
+                val type = NotificationType.entries.firstOrNull { it.name == n.type } ?: return@forEach
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
                         Text(type.title)

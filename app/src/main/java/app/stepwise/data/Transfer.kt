@@ -1,11 +1,15 @@
 package app.stepwise.data
 
+import app.stepwise.calendar.ReminderTypes
 import app.stepwise.data.db.ActivityGoal
 import app.stepwise.data.db.AppSettings
 import app.stepwise.data.db.CalendarReminder
 import app.stepwise.data.db.DailyActivity
 import app.stepwise.data.db.ManualCorrection
 import app.stepwise.data.db.NotificationSettings
+import app.stepwise.domain.NotificationType
+import app.stepwise.domain.SourceStrategy
+import app.stepwise.domain.StepSource
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.security.MessageDigest
@@ -86,6 +90,21 @@ data class StepwiseDocument(
 
 class InvalidDocumentException(message: String) : Exception(message)
 
+/** Reads at most [max] bytes and fails instead of exhausting memory on an oversized file. */
+fun java.io.InputStream.readBounded(max: Int = Codec.MAX_FILE_BYTES): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(8192)
+    var total = 0
+    while (true) {
+        val n = read(buf)
+        if (n < 0) break
+        total += n
+        if (total > max) throw java.io.IOException("The file is too large (over ${max / (1024 * 1024)} MB).")
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
+}
+
 object Codec {
     val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = false }
 
@@ -122,17 +141,63 @@ object Codec {
         return payload
     }
 
+    private fun bad(msg: String): Nothing = throw InvalidDocumentException(msg)
+
     private fun validate(p: StepwisePayload) {
+        if (p.days.size > MAX_DAYS || p.goals.size > MAX_ROWS || p.corrections.size > MAX_ROWS ||
+            p.notifications.size > MAX_ROWS || p.reminders.size > MAX_ROWS
+        ) bad("The file contains too many entries.")
         p.days.forEach { d ->
-            parseDate(d.date) ?: throw InvalidDocumentException("Invalid date '${d.date}'.")
-            if (d.totalSteps < 0 || d.sensorSteps < 0) throw InvalidDocumentException("Negative steps on ${d.date}.")
-            if (d.totalSteps > MAX_STEPS_PER_DAY) throw InvalidDocumentException("Unrealistic step count on ${d.date}.")
+            parseDate(d.date) ?: bad("Invalid date '${d.date}'.")
+            if (d.totalSteps < 0 || d.sensorSteps < 0 || d.estimatedSteps < 0) bad("Negative steps on ${d.date}.")
+            if (d.totalSteps > MAX_STEPS_PER_DAY || d.sensorSteps > MAX_STEPS_PER_DAY || d.estimatedSteps > MAX_STEPS_PER_DAY) bad("Unrealistic step count on ${d.date}.")
+            if (d.healthConnectSteps != null && d.healthConnectSteps !in 0..MAX_STEPS_PER_DAY) bad("Unrealistic step count on ${d.date}.")
+            if (d.manualAdjustment !in -MAX_STEPS_PER_DAY..MAX_STEPS_PER_DAY) bad("Unrealistic correction on ${d.date}.")
+            if (!d.distanceMeters.isFinite() || d.distanceMeters < 0 || d.distanceMeters > 1_000_000) bad("Unrealistic distance on ${d.date}.")
+            if (d.activeMinutes !in 0..1_440) bad("Invalid active minutes on ${d.date}.")
+            if (d.dailyGoal !in MIN_GOAL..MAX_GOAL) bad("Invalid goal on ${d.date}.")
+            if (d.dataSource !in DATA_SOURCES) bad("Unknown data source on ${d.date}.")
         }
         p.goals.forEach { g ->
-            parseDate(g.effectiveFrom) ?: throw InvalidDocumentException("Invalid goal date '${g.effectiveFrom}'.")
-            if (g.defaultSteps <= 0) throw InvalidDocumentException("Invalid goal value.")
+            parseDate(g.effectiveFrom) ?: bad("Invalid goal date '${g.effectiveFrom}'.")
+            if (g.defaultSteps !in MIN_GOAL..MAX_GOAL) bad("Invalid goal value.")
+            if (g.minimumSteps != null && g.minimumSteps !in 0..MAX_GOAL) bad("Invalid minimum goal.")
+            if (g.weekdayGoals.length > 200) bad("Invalid weekday goals.")
+            if (g.weekdayGoals.isNotBlank() && g.weekdayGoals.split(',').any { v -> v.trim().toIntOrNull()?.let { it in 0..MAX_GOAL } != true }) bad("Invalid weekday goals.")
+        }
+        p.corrections.forEach { c ->
+            parseDate(c.date) ?: bad("Invalid correction date '${c.date}'.")
+            if (c.delta !in -MAX_STEPS_PER_DAY..MAX_STEPS_PER_DAY || c.resultingAdjustment !in -MAX_STEPS_PER_DAY..MAX_STEPS_PER_DAY) bad("Unrealistic correction.")
+            if (c.note.length > MAX_TEXT) bad("A correction note is too long.")
+        }
+        p.notifications.forEach { n ->
+            if (NotificationType.entries.none { it.name == n.type }) bad("Unknown notification type.")
+            if (n.hour !in 0..23 || n.minute !in 0..59) bad("Invalid notification time.")
+        }
+        p.reminders.forEach { r ->
+            if (r.type !in ReminderTypes.all) bad("Unknown reminder type.")
+            if (r.hour !in 0..23 || r.minute !in 0..59) bad("Invalid reminder time.")
+            if (r.dayValue !in 1..31) bad("Invalid reminder day.")
+            if (r.title.length > MAX_TEXT) bad("A reminder title is too long.")
+        }
+        p.settings?.let { s ->
+            if (s.distanceUnit !in setOf("KM", "MI") || s.weightUnit !in setOf("KG", "LB") || s.themeMode !in setOf("SYSTEM", "LIGHT", "DARK")) bad("Invalid settings.")
+            if (s.heightCm !in 50..272 || !s.weightKg.isFinite() || s.weightKg !in 10.0..700.0) bad("Invalid height or weight.")
+            if (SourceStrategy.entries.none { it.name == s.sourceStrategy } || StepSource.entries.none { it.name == s.preferredSource }) bad("Invalid step source.")
+            if (s.lowThresholdSteps !in 0..MAX_GOAL || s.inactivityHours !in 1..24) bad("Invalid thresholds.")
+            if (s.backupFrequency !in setOf("OFF", "DAILY", "WEEKLY") || s.backupKeep !in 1..100) bad("Invalid backup settings.")
         }
     }
+
+    /** Values a day may carry as its source; anything else (e.g. spreadsheet formulas in a CSV) is not accepted. */
+    val DATA_SOURCES = setOf(DailyActivity.SOURCE_SENSOR, DailyActivity.SOURCE_HEALTH_CONNECT, DailyActivity.SOURCE_MANUAL, DailyActivity.SOURCE_IMPORT)
+    const val MIN_GOAL = 1
+    const val MAX_GOAL = 300_000
+    const val MAX_DAYS = 40_000
+    const val MAX_ROWS = 1_000
+    const val MAX_TEXT = 500
+    /** Largest file that is read into memory for import or restore. */
+    const val MAX_FILE_BYTES = 20 * 1024 * 1024
 
     const val MAX_STEPS_PER_DAY = 300_000L
 
@@ -184,6 +249,7 @@ object Csv {
     /** Reads files in the export format (and any CSV with at least the Date and Steps columns). */
     fun parse(text: String): ParseResult {
         val lines = text.removePrefix("\uFEFF").lines().filter { it.isNotBlank() }
+        if (lines.size > Codec.MAX_DAYS + 1) return ParseResult(emptyList(), listOf("The file has too many rows."))
         if (lines.isEmpty()) return ParseResult(emptyList(), listOf("The file is empty."))
         val header = lines.first().split(',').map { it.trim().lowercase() }
         val iDate = header.indexOf("date")
@@ -204,17 +270,17 @@ object Csv {
                 steps == null || steps < 0 -> errors += "Line $n: invalid step count."
                 steps > Codec.MAX_STEPS_PER_DAY -> errors += "Line $n: unrealistic step count."
                 else -> {
-                    val goal = c.getOrNull(iGoal)?.toIntOrNull()?.takeIf { it > 0 } ?: 10_000
+                    val goal = c.getOrNull(iGoal)?.toIntOrNull()?.takeIf { it in Codec.MIN_GOAL..Codec.MAX_GOAL } ?: 10_000
                     days += DayDto(
                         date = date.toString(), totalSteps = steps,
                         // A CSV only carries totals; they are kept as a manual adjustment so that the sensor
                         // columns stay truthful (nothing was measured by this device).
                         manualAdjustment = steps,
-                        distanceMeters = (c.getOrNull(iDist)?.toDoubleOrNull() ?: 0.0) * 1000.0,
-                        activeMinutes = c.getOrNull(iActive)?.toIntOrNull() ?: 0,
+                        distanceMeters = ((c.getOrNull(iDist)?.toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0) * 1000.0).coerceIn(0.0, 1_000_000.0),
+                        activeMinutes = (c.getOrNull(iActive)?.toIntOrNull() ?: 0).coerceIn(0, 1_440),
                         dailyGoal = goal,
                         goalReached = c.getOrNull(iDone)?.toBooleanStrictOrNull() ?: (steps >= goal),
-                        dataSource = c.getOrNull(iSrc)?.ifBlank { null } ?: DailyActivity.SOURCE_IMPORT,
+                        dataSource = c.getOrNull(iSrc)?.takeIf { it in Codec.DATA_SOURCES } ?: DailyActivity.SOURCE_IMPORT,
                     )
                 }
             }
