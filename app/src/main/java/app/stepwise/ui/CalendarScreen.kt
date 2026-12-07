@@ -293,11 +293,11 @@ private fun DeviceCalendarCard(ui: CalendarUi, vm: CalendarViewModel) {
                 }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Sync daily events automatically")
+                Text("Sync daily events automatically", Modifier.weight(1f).padding(end = 12.dp))
                 Switch(checked = a.autoSync, onCheckedChange = vm::setAutoSync)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Sync reminders to Calendar")
+                Text("Sync reminders to Calendar", Modifier.weight(1f).padding(end = 12.dp))
                 Switch(checked = a.syncReminders, onCheckedChange = vm::setSyncReminders)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

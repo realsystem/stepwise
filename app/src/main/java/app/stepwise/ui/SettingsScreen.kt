@@ -145,7 +145,10 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
             ChipRow("Automatic", listOf("OFF" to "Off", "DAILY" to "Daily", "WEEKLY" to "Weekly"), s.backupFrequency) { vm.setBackupFrequency(it) }
             ChipRow("Keep", listOf("3" to "3", "5" to "5", "10" to "10"), s.backupKeep.toString()) { v -> vm.update { it.copy(backupKeep = v.toInt()) } }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Also back up to Google Drive (hidden app folder)")
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Also back up to Google Drive")
+                    Text("Saved in a hidden app folder.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Switch(checked = s.backupToDrive, onCheckedChange = vm::setDriveBackup)
             }
             LabelValue("Last backup", if (s.lastBackupAt == 0L) "never" else java.text.DateFormat.getDateTimeInstance().format(java.util.Date(s.lastBackupAt)))
