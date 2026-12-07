@@ -120,9 +120,9 @@ fun RemindersScreen(canNotify: Boolean, onRequestNotifications: () -> Unit, vm: 
             }
         }
         SectionCard {
-            Text("Google Calendar reminders", style = MaterialTheme.typography.titleMedium)
+            Text("Calendar reminders", style = MaterialTheme.typography.titleMedium)
             Text(
-                "These are separate from the notifications above. They only appear in Google Calendar after you connect it on the Calendar tab.",
+                "These are separate from the notifications above. They only appear in your phone's calendar after you connect it on the Calendar tab.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             ui.reminders.forEach { r ->

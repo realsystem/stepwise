@@ -231,8 +231,8 @@ fun SettingsScreen(vm: SettingsViewModel = hiltViewModel()) {
             Text(
                 "Your steps stay on this device. Stepwise has no ads, no analytics and no account. Basic tracking works offline.\n\n" +
                     "Permissions: physical activity (read the step counter), notifications (reminders and summaries), " +
-                    "network (only for the optional Google Calendar, Google Drive and Health Connect features).\n\n" +
-                    "Network connections, all optional and started by you: www.googleapis.com (Calendar events, Drive backup). Nothing else.",
+                    "network (only for the optional Google Drive backup), and calendar (only if you connect a calendar on this phone).\n\n" +
+                    "Network connections, all optional and started by you: www.googleapis.com (Drive backup only). Nothing else.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }

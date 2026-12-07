@@ -1,8 +1,6 @@
 package app.stepwise.ui
 
-import android.app.PendingIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -44,9 +42,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import app.stepwise.calendar.ApiResult
-import app.stepwise.calendar.CalendarApi
+import android.Manifest
+import app.stepwise.calendar.CalendarBackend
 import app.stepwise.calendar.CalendarSyncEngine
+import app.stepwise.calendar.DeviceCalendar
 import app.stepwise.calendar.SyncOutcome
 import app.stepwise.data.AppClock
 import app.stepwise.data.StepRepository
@@ -54,9 +53,6 @@ import app.stepwise.data.db.CalendarAccount
 import app.stepwise.data.db.CalendarSync
 import app.stepwise.data.db.DailyActivity
 import app.stepwise.data.db.StepwiseDatabase
-import app.stepwise.google.AuthStep
-import app.stepwise.google.GoogleAuthorizer
-import app.stepwise.google.GoogleScopes
 import app.stepwise.work.WorkScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -68,12 +64,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
@@ -82,15 +72,13 @@ import java.time.format.TextStyle
 import java.util.Locale
 import javax.inject.Inject
 
-data class CalendarChoice(val id: String, val name: String)
-
 data class CalendarUi(
     val account: CalendarAccount?,
     val syncs: List<CalendarSync>,
-    val choices: List<CalendarChoice>,
+    val choices: List<DeviceCalendar>,
+    val hasPermission: Boolean,
     val busy: Boolean,
     val message: String,
-    val consent: PendingIntent?,
     val month: YearMonth,
     val days: Map<Long, DailyActivity>,
 )
@@ -101,15 +89,14 @@ class CalendarViewModel @Inject constructor(
     private val db: StepwiseDatabase,
     private val repo: StepRepository,
     private val engine: CalendarSyncEngine,
-    private val api: CalendarApi,
-    private val auth: GoogleAuthorizer,
+    private val backend: CalendarBackend,
     private val scheduler: WorkScheduler,
     private val clock: AppClock,
 ) : ViewModel() {
     private val busy = MutableStateFlow(false)
     private val message = MutableStateFlow("")
-    private val consent = MutableStateFlow<PendingIntent?>(null)
-    private val choices = MutableStateFlow<List<CalendarChoice>>(emptyList())
+    private val choices = MutableStateFlow<List<DeviceCalendar>>(emptyList())
+    private val permission = MutableStateFlow(backend.hasPermission())
     private val month = MutableStateFlow(YearMonth.from(clock.today()))
 
     private val monthDays = month.flatMapLatest { m -> repo.observeRange(m.atDay(1), m.atEndOfMonth()) }
@@ -117,75 +104,59 @@ class CalendarViewModel @Inject constructor(
     val state: StateFlow<CalendarUi> = combine(
         db.calendar().observeAccount(), db.calendar().observeSyncs(), choices, busy, message,
     ) { a, s, c, b, m -> listOf<Any?>(a, s, c, b, m) }
-        .combine(consent) { l, cons -> l + listOf<Any?>(cons) }
+        .combine(permission) { l, p -> l + listOf<Any?>(p) }
         .combine(month) { l, mo -> l + listOf<Any?>(mo) }
         .combine(monthDays) { l, days ->
             @Suppress("UNCHECKED_CAST")
             CalendarUi(
-                account = l[0] as CalendarAccount?, syncs = l[1] as List<CalendarSync>, choices = l[2] as List<CalendarChoice>,
-                busy = l[3] as Boolean, message = l[4] as String, consent = l[5] as PendingIntent?, month = l[6] as YearMonth,
+                account = l[0] as CalendarAccount?, syncs = l[1] as List<CalendarSync>, choices = l[2] as List<DeviceCalendar>,
+                busy = l[3] as Boolean, message = l[4] as String, hasPermission = l[5] as Boolean, month = l[6] as YearMonth,
                 days = days.associateBy { it.epochDay },
             )
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CalendarUi(null, emptyList(), emptyList(), false, "", null, month.value, emptyMap()))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CalendarUi(null, emptyList(), emptyList(), permission.value, false, "", month.value, emptyMap()))
 
     fun shiftMonth(by: Long) { month.value = month.value.plusMonths(by) }
 
+    /** Re-reads the permission and the calendars on this phone (also after returning from system settings). */
+    fun refresh() = viewModelScope.launch {
+        permission.value = backend.hasPermission()
+        choices.value = if (permission.value) withContext(Dispatchers.IO) { runCatching { backend.writableCalendars() }.getOrDefault(emptyList()) } else emptyList()
+    }
+
+    /** Called once the calendar permission is granted: picks the default calendar and connects. */
     fun connect() = viewModelScope.launch {
         busy.value = true
         message.value = ""
-        when (val step = auth.authorize(GoogleScopes.calendar)) {
-            is AuthStep.Token -> finishConnect(step.accessToken)
-            is AuthStep.NeedsConsent -> consent.value = step.pendingIntent
-            is AuthStep.Failed -> message.value = "Could not connect: ${step.message}. Check the Google Cloud setup in the documentation."
+        permission.value = backend.hasPermission()
+        if (!permission.value) {
+            message.value = "Calendar access was not granted. You can allow it in Android settings, under Apps, Stepwise, Permissions."
+        } else {
+            val list = withContext(Dispatchers.IO) { runCatching { backend.writableCalendars() }.getOrDefault(emptyList()) }
+            choices.value = list
+            val chosen = DeviceCalendar.pickDefault(list)
+            if (chosen == null) {
+                message.value = "No writable calendar was found on this phone. Add an account in Android settings or open your calendar app once."
+            } else {
+                val existing = db.calendar().account()
+                db.calendar().upsertAccount(
+                    (existing ?: CalendarAccount()).copy(
+                        email = chosen.account, calendarId = chosen.id.toString(), calendarName = chosen.label,
+                        connectedAt = clock.nowMs(), needsReauth = false,
+                    ),
+                )
+                message.value = "Connected to ${chosen.label}."
+            }
         }
         busy.value = false
     }
 
-    fun onConsentResult(data: android.content.Intent?) = viewModelScope.launch {
-        consent.value = null
-        val token = auth.tokenFromConsent(data)
-        if (token == null) message.value = "Access to Google Calendar was not granted." else {
-            busy.value = true
-            finishConnect(token)
-            busy.value = false
-        }
-    }
-
-    private suspend fun finishConnect(token: String) {
-        val result = withContext(Dispatchers.IO) { api.listCalendars(token) }
-        when (result) {
-            is ApiResult.Ok -> {
-                val items = (result.body["items"] as? JsonArray).orEmpty().map { it.jsonObject }
-                val list = items.mapNotNull { o ->
-                    val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    CalendarChoice(id, o["summary"]?.jsonPrimitive?.contentOrNull ?: id)
-                }
-                choices.value = list
-                val primary = items.firstOrNull { it["primary"]?.jsonPrimitive?.boolean == true }
-                val chosen = list.firstOrNull { it.id == primary?.get("id")?.jsonPrimitive?.contentOrNull } ?: list.firstOrNull()
-                val existing = db.calendar().account()
-                db.calendar().upsertAccount(
-                    (existing ?: CalendarAccount()).copy(
-                        email = primary?.get("id")?.jsonPrimitive?.contentOrNull ?: existing?.email.orEmpty(),
-                        calendarId = existing?.calendarId?.takeIf { it != "primary" } ?: chosen?.id ?: "primary",
-                        calendarName = existing?.calendarName?.takeIf { it.isNotEmpty() } ?: chosen?.name.orEmpty(),
-                        connectedAt = clock.nowMs(), needsReauth = false,
-                    ),
-                )
-                message.value = "Connected."
-            }
-            is ApiResult.Failed -> message.value = "Google Calendar refused the request (${result.code}). ${result.message}"
-            else -> message.value = "Could not reach Google Calendar. Try again later."
-        }
-    }
-
-    fun selectCalendar(c: CalendarChoice) = viewModelScope.launch {
+    fun selectCalendar(c: DeviceCalendar) = viewModelScope.launch {
         val a = db.calendar().account() ?: return@launch
-        if (a.calendarId != c.id) {
+        if (a.calendarId != c.id.toString()) {
             // A different calendar needs its own events: forget the old sync records so nothing is skipped.
             db.calendar().deleteSyncs()
-            db.calendar().upsertAccount(a.copy(calendarId = c.id, calendarName = c.name))
+            db.calendar().upsertAccount(a.copy(calendarId = c.id.toString(), calendarName = c.label, email = c.account))
         }
     }
 
@@ -206,21 +177,21 @@ class CalendarViewModel @Inject constructor(
         val out = withContext(Dispatchers.IO) { engine.syncDays(maxItems = if (history) 400 else 60, restoreDeleted = restore, allHistory = history) }
         val rem = withContext(Dispatchers.IO) { if (db.calendar().account()?.syncReminders == true) engine.syncReminders() else null }
         message.value = describe(out) + (rem?.let { " Reminders: ${describe(it)}" } ?: "")
+        permission.value = backend.hasPermission()
         busy.value = false
     }
 
     fun disconnect() = viewModelScope.launch {
-        auth.revokeCalendar()
         engine.disconnect()
         scheduler.cancelCalendarSync()
-        choices.value = emptyList()
-        message.value = "Disconnected. Events already in Google Calendar were not removed."
+        message.value = "Disconnected. Events already in your calendar were not removed."
     }
 
     private fun describe(o: SyncOutcome): String = when (o) {
-        is SyncOutcome.Done -> "${o.synced} synced, ${o.unchanged} unchanged" + if (o.deletedRemotely > 0) ", ${o.deletedRemotely} deleted in Google Calendar" else ""
-        is SyncOutcome.Retry -> "${o.synced} synced; will retry later (${o.reason})"
-        SyncOutcome.NeedsReauth -> "Google access expired. Connect again."
+        is SyncOutcome.Done -> "${o.synced} synced, ${o.unchanged} unchanged" + if (o.deletedRemotely > 0) ", ${o.deletedRemotely} deleted in the calendar" else ""
+        is SyncOutcome.Retry -> "${o.synced} synced; more are waiting, tap Sync now again"
+        SyncOutcome.NeedsPermission -> "Calendar permission is missing. Allow it and try again."
+        SyncOutcome.CalendarMissing -> "The chosen calendar is no longer on this phone. Choose another one."
         SyncOutcome.NotConnected -> "Not connected."
         is SyncOutcome.Failed -> "Failed: ${o.reason}"
     }
@@ -230,14 +201,11 @@ class CalendarViewModel @Inject constructor(
 @Composable
 fun CalendarScreen(vm: CalendarViewModel = hiltViewModel(), miles: Boolean) {
     val ui by vm.state.collectAsStateWithLifecycle()
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { vm.onConsentResult(it.data) }
-    LaunchedEffect(ui.consent) {
-        ui.consent?.let { launcher.launch(IntentSenderRequest.Builder(it).build()) }
-    }
+    LaunchedEffect(Unit) { vm.refresh() }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         MonthGrid(ui, vm)
-        GoogleCard(ui, vm)
+        DeviceCalendarCard(ui, vm)
     }
 }
 
@@ -291,29 +259,36 @@ private fun MonthGrid(ui: CalendarUi, vm: CalendarViewModel) {
 private fun compact(n: Long) = if (n >= 1000) "%.1fk".format(n / 1000.0) else n.toString()
 
 @Composable
-private fun GoogleCard(ui: CalendarUi, vm: CalendarViewModel) {
-    val a = ui.account
+private fun DeviceCalendarCard(ui: CalendarUi, vm: CalendarViewModel) {
+    val a = ui.account?.takeIf { it.calendarId.toLongOrNull() != null }
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.connect() }
     SectionCard {
-        Text("Google Calendar (optional)", style = MaterialTheme.typography.titleMedium)
+        Text("Calendar on this phone (optional)", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Writes one all-day event per day with your steps. Stepwise works fully without it. Only the calendar events scope is requested.",
+            "Writes one all-day event per day with your steps into a calendar on this phone. If that calendar belongs to a Google account, " +
+                "Google Calendar shows it too. No Google sign-in or internet access is needed by Stepwise. Stepwise works fully without it.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (a == null) {
-            Button(onClick = vm::connect, enabled = !ui.busy) { Text("Connect Google Calendar") }
+            Button(
+                onClick = { permissions.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)) },
+                enabled = !ui.busy,
+            ) { Text("Connect calendar") }
         } else {
-            LabelValue("Account", a.email.ifEmpty { "connected" })
             LabelValue("Calendar", a.calendarName.ifEmpty { a.calendarId })
-            if (a.needsReauth) {
-                Text("Google access has expired or was revoked.", color = MaterialTheme.colorScheme.error)
-                Button(onClick = vm::connect, enabled = !ui.busy) { Text("Connect again") }
+            if (!ui.hasPermission) {
+                Text("Calendar access was turned off for Stepwise.", color = MaterialTheme.colorScheme.error)
+                Button(
+                    onClick = { permissions.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)) },
+                    enabled = !ui.busy,
+                ) { Text("Allow calendar access") }
             }
             if (ui.choices.size > 1) {
                 Text("Choose calendar", style = MaterialTheme.typography.titleSmall)
                 ui.choices.forEach { c ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = c.id == a.calendarId, onClick = { vm.selectCalendar(c) })
-                        Text(c.name)
+                        RadioButton(selected = c.id.toString() == a.calendarId, onClick = { vm.selectCalendar(c) })
+                        Text(c.label)
                     }
                 }
             }
@@ -331,7 +306,7 @@ private fun GoogleCard(ui: CalendarUi, vm: CalendarViewModel) {
             }
             val deleted = ui.syncs.count { it.status == CalendarSync.STATUS_REMOTE_DELETED && it.kind == "day" }
             if (deleted > 0) {
-                Text("$deleted event(s) were deleted in Google Calendar and are not recreated automatically.", style = MaterialTheme.typography.bodySmall)
+                Text("$deleted event(s) were deleted in the calendar and are not recreated automatically.", style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = { vm.syncNow(restore = true) }, enabled = !ui.busy) { Text("Restore deleted events") }
             }
             SyncStatus(ui.syncs)

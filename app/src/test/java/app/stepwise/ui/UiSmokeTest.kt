@@ -121,7 +121,7 @@ class UiSmokeTest {
     @Test
     fun calendarWorksWithoutGoogleConnection() {
         compose.onAllNodesWithText("Calendar")[0].performClick()
-        compose.onNodeWithText("Connect Google Calendar").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Connect calendar").performScrollTo().assertIsDisplayed()
     }
 
     @Test

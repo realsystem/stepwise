@@ -40,7 +40,7 @@ abstract class StepwiseDatabase : RoomDatabase() {
     abstract fun events(): AppEventDao
 
     companion object {
-        const val VERSION = 2
+        const val VERSION = 3
         const val NAME = "stepwise.db"
 
         /**
@@ -57,7 +57,19 @@ abstract class StepwiseDatabase : RoomDatabase() {
             }
         }
 
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
+/**
+         * Calendar sync moved from the Google Calendar API to the Android Calendar Provider. Old connections point at a
+         * Google calendar id and old sync records hold Google event ids, so both are dropped; the next connect starts clean.
+         * Events already in Google Calendar are found again by date and adopted, not duplicated.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DELETE FROM `calendar_account`")
+                db.execSQL("DELETE FROM `calendar_sync`")
+            }
+        }
+
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
         fun build(context: Context): StepwiseDatabase =
             Room.databaseBuilder(context, StepwiseDatabase::class.java, NAME)

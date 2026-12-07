@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -84,6 +85,8 @@ class AdvancedModeTest {
                 "lastBackupAt, onboardingDone, healthConnectOrigins, healthConnectEnabled) " +
                 "VALUES (1, 'KM', 'KG', 'SYSTEM', 181, 70.0, 'SENSOR_ONLY', 'SENSOR', 5000, 2, 'OFF', '', 0, 5, 0, 0, 1, '', 0)",
         )
+        raw.execSQL("INSERT INTO calendar_account (id, email, calendarId, calendarName, autoSync, syncReminders, connectedAt, needsReauth) VALUES (1, 'me@gmail.com', 'primary', 'Main', 1, 1, 0, 0)")
+        raw.execSQL("INSERT INTO calendar_sync (`key`, kind, eventId, contentHash, status, attempts, lastAttemptAt, lastSyncedAt, error) VALUES ('day:1', 'day', 'stpd20260101', 'h', 'SYNCED', 0, 0, 0, '')")
         raw.version = 1
         raw.close()
 
@@ -92,6 +95,9 @@ class AdvancedModeTest {
         val s = db.settings().get()!!
         assertEquals(181, s.heightCm)
         assertFalse(s.advancedMode)
+        // Calendar sync moved to the phone's Calendar Provider: the old Google connection and event ids are dropped.
+        assertNull(db.calendar().account())
+        assertNull(db.calendar().sync("day:1"))
         db.events().insert(AppEvent(at = 1, kind = "N", title = "t", text = "x"))
         assertEquals(1, db.events().observeAll().first().size)
         db.close()

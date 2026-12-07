@@ -8,8 +8,11 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Needed to restart collection after a reboot. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- Only used by the optional Google Calendar, Google Drive and Health Connect features. -->
+    <!-- Only used by the optional Google Drive backup. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Only used by the optional calendar sync: writes the daily step events into a calendar on this phone. -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <uses-permission android:name="android.permission.health.READ_STEPS" />
 
     <uses-feature

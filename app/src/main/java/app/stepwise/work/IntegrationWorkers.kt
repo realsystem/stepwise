@@ -35,7 +35,7 @@ class CalendarSyncWorker @AssistedInject constructor(
         if (account.autoSync) {
             when (val r = withContext(Dispatchers.IO) { engine.syncDays() }) {
                 is SyncOutcome.Retry -> retry = true
-                is SyncOutcome.Failed, SyncOutcome.NeedsReauth, SyncOutcome.NotConnected, is SyncOutcome.Done -> Unit
+                is SyncOutcome.Failed, SyncOutcome.NeedsPermission, SyncOutcome.CalendarMissing, SyncOutcome.NotConnected, is SyncOutcome.Done -> Unit
             }
         }
         if (account.syncReminders) {

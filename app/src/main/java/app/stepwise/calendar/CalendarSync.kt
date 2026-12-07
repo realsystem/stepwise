@@ -8,129 +8,66 @@ import app.stepwise.data.db.DailyActivity
 import app.stepwise.data.db.PersonalRecord
 import app.stepwise.data.db.StepwiseDatabase
 import app.stepwise.domain.Records
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.IOException
 import java.security.MessageDigest
 import java.text.NumberFormat
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Result of one REST call. Distinguishes the cases the sync logic must treat differently. */
-sealed interface ApiResult {
-    data class Ok(val body: JsonObject) : ApiResult
-    data object NotFound : ApiResult
-    data object Conflict : ApiResult
-    data object Unauthorized : ApiResult
-    data class Retryable(val code: Int, val message: String) : ApiResult
-    data class Failed(val code: Int, val message: String) : ApiResult
+/** A calendar on this phone that Stepwise may write to. */
+data class DeviceCalendar(val id: Long, val name: String, val account: String, val isGoogle: Boolean, val isPrimary: Boolean) {
+    val label get() = if (account.isNotBlank() && account != name) "$name ($account)" else name
+
+    companion object {
+        /** The primary calendar of the first Google account, else any Google calendar, else the first writable one. */
+        fun pickDefault(list: List<DeviceCalendar>): DeviceCalendar? =
+            list.firstOrNull { it.isGoogle && it.isPrimary } ?: list.firstOrNull { it.isGoogle } ?: list.firstOrNull { it.isPrimary } ?: list.firstOrNull()
+    }
+}
+
+/** What an event should look like. A day event is all-day; a reminder is timed and recurring. */
+data class EventSpec(
+    val title: String,
+    val description: String,
+    /** All-day events: the date. */
+    val date: LocalDate? = null,
+    /** Reminders: first occurrence, zone and recurrence rule (without the "RRULE:" prefix). */
+    val start: LocalDateTime? = null,
+    val zone: ZoneId? = null,
+    val rrule: String? = null,
+    val durationMinutes: Int = 15,
+) {
+    val isReminder get() = rrule != null
 }
 
 /**
- * Minimal Google Calendar v3 client over OkHttp. The base URL is a parameter so tests can use a mock server.
- * The access token is passed per call and never stored.
+ * The Android Calendar Provider, as far as the sync needs it. Calls block, so run them on a background thread.
+ * Methods throw [SecurityException] when the calendar permission is missing.
  */
-class CalendarApi(
-    private val client: OkHttpClient,
-    private val baseUrl: String = "https://www.googleapis.com/calendar/v3",
-) {
-    private val json = Json { ignoreUnknownKeys = true }
-    private val jsonType = "application/json; charset=utf-8".toMediaType()
-
-    fun listCalendars(token: String): ApiResult = call(token, "GET", "/users/me/calendarList?minAccessRole=writer", null)
-
-    fun insert(token: String, calendarId: String, event: JsonObject): ApiResult =
-        call(token, "POST", "/calendars/${enc(calendarId)}/events", event)
-
-    fun replace(token: String, calendarId: String, eventId: String, event: JsonObject): ApiResult =
-        call(token, "PUT", "/calendars/${enc(calendarId)}/events/${enc(eventId)}", event)
-
-    fun patch(token: String, calendarId: String, eventId: String, event: JsonObject): ApiResult =
-        call(token, "PATCH", "/calendars/${enc(calendarId)}/events/${enc(eventId)}", event)
-
-    fun get(token: String, calendarId: String, eventId: String): ApiResult =
-        call(token, "GET", "/calendars/${enc(calendarId)}/events/${enc(eventId)}", null)
-
-    fun delete(token: String, calendarId: String, eventId: String): ApiResult =
-        call(token, "DELETE", "/calendars/${enc(calendarId)}/events/${enc(eventId)}", null)
-
-    private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
-
-    private fun call(token: String, method: String, path: String, body: JsonObject?): ApiResult {
-        val req = Request.Builder().url(baseUrl + path)
-            .header("Authorization", "Bearer $token")
-            .method(method, body?.let { json.encodeToString(JsonObject.serializer(), it).toRequestBody(jsonType) }
-                ?: if (method == "GET" || method == "DELETE") null else "".toRequestBody(jsonType))
-            .build()
-        return try {
-            client.newCall(req).execute().use { resp ->
-                val text = resp.body?.string().orEmpty()
-                when {
-                    resp.isSuccessful -> ApiResult.Ok(
-                        if (text.isBlank()) JsonObject(emptyMap())
-                        else runCatching { json.parseToJsonElement(text).jsonObject }.getOrDefault(JsonObject(emptyMap())),
-                    )
-                    resp.code == 401 -> ApiResult.Unauthorized
-                    resp.code == 404 || resp.code == 410 -> ApiResult.NotFound
-                    resp.code == 409 -> ApiResult.Conflict
-                    resp.code == 429 || resp.code >= 500 -> ApiResult.Retryable(resp.code, errorMessage(text))
-                    resp.code == 403 && isRateLimit(text) -> ApiResult.Retryable(resp.code, errorMessage(text))
-                    else -> ApiResult.Failed(resp.code, errorMessage(text))
-                }
-            }
-        } catch (e: IOException) {
-            ApiResult.Retryable(0, e.javaClass.simpleName)
-        }
-    }
-
-    private fun isRateLimit(text: String) = text.contains("rateLimitExceeded") || text.contains("userRateLimitExceeded")
-
-    private fun errorMessage(text: String): String = runCatching {
-        json.parseToJsonElement(text).jsonObject["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
-    }.getOrNull() ?: "request failed"
-
-    companion object {
-        fun parseCalendars(body: JsonObject): List<Pair<String, String>> =
-            (body["items"] as? JsonArray).orEmpty().mapNotNull {
-                val o = it.jsonObject
-                val id = o["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                id to (o["summary"]?.jsonPrimitive?.contentOrNull ?: id)
-            }
-    }
+interface CalendarBackend {
+    fun hasPermission(): Boolean
+    fun writableCalendars(): List<DeviceCalendar>
+    fun calendarExists(id: Long): Boolean
+    /** An existing Stepwise day event on [date] (from an earlier install or sync), so nothing is duplicated. */
+    fun findDay(calendarId: Long, date: LocalDate): Long?
+    fun findReminder(calendarId: Long, title: String): Long?
+    fun insert(calendarId: Long, spec: EventSpec): Long
+    /** False when the event no longer exists (deleted by the user). */
+    fun update(eventId: Long, spec: EventSpec): Boolean
+    fun delete(eventId: Long): Boolean
 }
 
-/** Builds the calendar payloads. Pure functions, covered by unit tests. */
+/** Builds the event contents. Pure functions, covered by unit tests. */
 object EventBuilder {
     private val n = { v: Long -> NumberFormat.getIntegerInstance(Locale.US).format(v) }
 
-    /**
-     * Event ids must use only base32hex characters (a-v, 0-9). The date makes the id deterministic, so inserting
-     * the same day twice (after a restart, a lost response or a reinstall) hits "409 already exists" instead of
-     * creating a duplicate.
-     */
-    fun dayEventId(date: LocalDate): String = "stpd" + date.format(DateTimeFormatter.BASIC_ISO_DATE)
-
-    fun reminderEventId(type: String): String = "stpr" + type.toByteArray().joinToString("") { "%02x".format(it) }
+    /** Marks events as ours so an existing one can be found again after a reinstall. */
+    const val DAY_MARKER = "Recorded by Stepwise"
+    const val REMINDER_MARKER = "Created by Stepwise. Open the app to see your steps."
 
     fun title(steps: Long) = "Walking - ${n(steps)} steps"
 
@@ -147,61 +84,38 @@ object EventBuilder {
         records.filter { it.epochDay == row.epochDay && it.type == Records.BEST_DAY }.forEach {
             lines += "Personal record: best day so far"
         }
-        lines += "Recorded by Stepwise"
+        lines += DAY_MARKER
         return lines.joinToString("\n")
     }
 
-    fun dayEvent(row: DailyActivity, records: List<PersonalRecord>, useMiles: Boolean): JsonObject {
-        val date = LocalDate.ofEpochDay(row.epochDay)
-        return buildJsonObject {
-            put("id", dayEventId(date))
-            put("status", "confirmed")
-            put("summary", title(row.totalSteps))
-            put("description", description(row, records, useMiles))
-            putJsonObject("start") { put("date", date.toString()) }
-            putJsonObject("end") { put("date", date.plusDays(1).toString()) }
-            put("transparency", "transparent")
-            putJsonObject("reminders") { put("useDefault", false) }
-            putJsonObject("extendedProperties") {
-                putJsonObject("private") {
-                    put("stepwise", "day")
-                    put("epochDay", row.epochDay.toString())
-                }
-            }
-        }
-    }
+    fun dayEvent(row: DailyActivity, records: List<PersonalRecord>, useMiles: Boolean) = EventSpec(
+        title = title(row.totalSteps),
+        description = description(row, records, useMiles),
+        date = LocalDate.ofEpochDay(row.epochDay),
+    )
 
-    fun reminderEvent(r: CalendarReminder, today: LocalDate, zone: ZoneId): JsonObject {
-        val time = LocalTime.of(r.hour, r.minute)
+    fun reminderEvent(r: CalendarReminder, today: LocalDate, zone: ZoneId): EventSpec {
         val rule = when (r.type) {
-            ReminderTypes.WEEKLY_REPORT -> "RRULE:FREQ=WEEKLY;BYDAY=${weekdayCode(r.dayValue)}"
-            ReminderTypes.MONTHLY_REPORT -> "RRULE:FREQ=MONTHLY;BYMONTHDAY=${r.dayValue.coerceIn(1, 28)}"
-            else -> "RRULE:FREQ=DAILY"
+            ReminderTypes.WEEKLY_REPORT -> "FREQ=WEEKLY;BYDAY=${weekdayCode(r.dayValue)}"
+            ReminderTypes.MONTHLY_REPORT -> "FREQ=MONTHLY;BYMONTHDAY=${r.dayValue.coerceIn(1, 28)}"
+            else -> "FREQ=DAILY"
         }
-        val start = today.atTime(time)
-        val summary = r.title.ifBlank { ReminderTypes.defaultTitle(r.type) }
-        return buildJsonObject {
-            put("id", reminderEventId(r.type))
-            put("status", "confirmed")
-            put("summary", summary)
-            put("description", "Created by Stepwise. Open the app to see your steps.")
-            putJsonObject("start") { put("dateTime", start.toString() + ":00"); put("timeZone", zone.id) }
-            putJsonObject("end") { put("dateTime", start.plusMinutes(15).toString() + ":00"); put("timeZone", zone.id) }
-            putJsonArray("recurrence") { add(JsonPrimitive(rule)) }
-            putJsonObject("reminders") {
-                put("useDefault", false)
-                putJsonArray("overrides") {
-                    add(buildJsonObject { put("method", "popup"); put("minutes", 0) })
-                }
-            }
-            putJsonObject("extendedProperties") { putJsonObject("private") { put("stepwise", "reminder") } }
-        }
+        return EventSpec(
+            title = r.title.ifBlank { ReminderTypes.defaultTitle(r.type) },
+            description = REMINDER_MARKER,
+            start = today.atTime(LocalTime.of(r.hour, r.minute)),
+            zone = zone,
+            rrule = rule,
+        )
     }
 
     private fun weekdayCode(isoDay: Int) = listOf("MO", "TU", "WE", "TH", "FR", "SA", "SU")[(isoDay - 1).coerceIn(0, 6)]
 
-    fun hash(event: JsonObject): String =
-        MessageDigest.getInstance("SHA-256").digest(event.toString().toByteArray()).joinToString("") { "%02x".format(it) }.take(32)
+    /** Content hash. A reminder's first date is left out: it moves with "today" but does not change the reminder. */
+    fun hash(spec: EventSpec): String {
+        val stable = spec.copy(start = spec.start?.toLocalTime()?.atDate(LocalDate.EPOCH))
+        return MessageDigest.getInstance("SHA-256").digest(stable.toString().toByteArray()).joinToString("") { "%02x".format(it) }.take(32)
+    }
 }
 
 object ReminderTypes {
@@ -219,42 +133,50 @@ object ReminderTypes {
     }
 }
 
-/** Supplies a short-lived OAuth access token. Implemented with Google Identity Services in the app. */
-interface TokenProvider {
-    /** A valid access token for the calendar scopes, or null if the user must grant access again. */
-    suspend fun accessToken(forceRefresh: Boolean = false): String?
-}
-
 sealed interface SyncOutcome {
     /** Everything that needed syncing is synced. */
     data class Done(val synced: Int, val unchanged: Int, val deletedRemotely: Int) : SyncOutcome
 
-    /** Some items hit a temporary failure; run again later with backoff. */
+    /** More work is waiting; run again later. */
     data class Retry(val synced: Int, val reason: String) : SyncOutcome
 
-    /** The user has to authorize again (token revoked or expired and not refreshable). */
-    data object NeedsReauth : SyncOutcome
+    /** The calendar permission was not granted or was taken away. */
+    data object NeedsPermission : SyncOutcome
     data object NotConnected : SyncOutcome
+
+    /** The chosen calendar was removed from the phone (for example its account was signed out). */
+    data object CalendarMissing : SyncOutcome
     data class Failed(val reason: String) : SyncOutcome
 }
 
 /**
- * Idempotent synchronisation of daily events and reminders to Google Calendar.
+ * Idempotent synchronisation of daily events and reminders into a calendar on this phone (Android Calendar Provider).
+ * The phone's calendar app or account sync then carries them to Google Calendar or whichever service owns the calendar.
  *
- * Idempotency comes from deterministic event ids plus the stored sync record: a day is only sent when its content
- * hash changed, an insert that answers 409 is turned into an update, and an update never creates a second event.
+ * Idempotency: a day is only written when its content hash changed; events are tracked by the provider row id; if the
+ * record is missing (reinstall, cleared data) an existing Stepwise event for that day is adopted instead of duplicated.
  */
 @Singleton
 class CalendarSyncEngine @Inject constructor(
     private val db: StepwiseDatabase,
     private val clock: AppClock,
-    private val api: CalendarApi,
-    private val tokens: TokenProvider,
+    private val backend: CalendarBackend,
 ) {
+    private class Target(val account: CalendarAccount, val calendarId: Long)
+
+    /** Null result means: return [early]. */
+    private suspend fun target(): Pair<Target?, SyncOutcome?> {
+        val account = db.calendar().account() ?: return null to SyncOutcome.NotConnected
+        if (!backend.hasPermission()) return null to SyncOutcome.NeedsPermission
+        val id = account.calendarId.toLongOrNull() ?: return null to SyncOutcome.NotConnected
+        val exists = try { backend.calendarExists(id) } catch (_: SecurityException) { return null to SyncOutcome.NeedsPermission }
+        if (!exists) return null to SyncOutcome.CalendarMissing
+        return Target(account, id) to null
+    }
+
     suspend fun syncDays(maxItems: Int = 60, restoreDeleted: Boolean = false, allHistory: Boolean = false): SyncOutcome {
-        val account = db.calendar().account() ?: return SyncOutcome.NotConnected
-        if (account.needsReauth) return SyncOutcome.NeedsReauth
-        var token = tokens.accessToken() ?: return markReauth(account)
+        val (t, early) = target()
+        if (t == null) return early!!
         val settings = db.settings().get()
         val useMiles = settings?.distanceUnit == "MI"
         val records = db.records().all()
@@ -265,107 +187,80 @@ class CalendarSyncEngine @Inject constructor(
         var unchanged = 0
         var deleted = 0
         var processed = 0
-        var retryReason: String? = null
+        var more = false
         for (row in rows) {
             val key = "day:${row.epochDay}"
-            val event = EventBuilder.dayEvent(row, records, useMiles)
-            val hash = EventBuilder.hash(event)
+            val spec = EventBuilder.dayEvent(row, records, useMiles)
+            val hash = EventBuilder.hash(spec)
             val existing = db.calendar().sync(key)
             if (existing?.status == CalendarSync.STATUS_SYNCED && existing.contentHash == hash) { unchanged++; continue }
             if (existing?.status == CalendarSync.STATUS_REMOTE_DELETED && !restoreDeleted) { deleted++; continue }
-            if (existing?.status == CalendarSync.STATUS_FAILED && existing.contentHash == hash && !restoreDeleted && !allHistory) {
-                continue // permanent failure for this exact content: do not hammer the API
-            }
-            if (processed >= maxItems) { retryReason = "more items waiting"; break }
+            if (existing?.status == CalendarSync.STATUS_FAILED && existing.contentHash == hash && !restoreDeleted && !allHistory) continue
+            if (processed >= maxItems) { more = true; break }
             processed++
 
-            var result = upsert(token, account, row.epochDay, event, existing?.eventId.orEmpty(), existing != null && !restoreDeleted)
-            if (result is ApiResult.Unauthorized) {
-                token = tokens.accessToken(forceRefresh = true) ?: return markReauth(account)
-                result = upsert(token, account, row.epochDay, event, existing?.eventId.orEmpty(), existing != null && !restoreDeleted)
-            }
-            when (result) {
-                is ApiResult.Ok -> {
-                    save(key, "day", EventBuilder.dayEventId(LocalDate.ofEpochDay(row.epochDay)), hash, CalendarSync.STATUS_SYNCED, existing, "")
+            val knownId = if (restoreDeleted) null else existing?.eventId?.toLongOrNull()
+            try {
+                val id = writeDay(t.calendarId, spec, knownId, existing != null && !restoreDeleted)
+                if (id == null) {
+                    save(key, "day", existing?.eventId.orEmpty(), hash, CalendarSync.STATUS_REMOTE_DELETED, existing, "Event was deleted in the calendar")
+                    deleted++
+                } else {
+                    save(key, "day", id.toString(), hash, CalendarSync.STATUS_SYNCED, existing, "")
                     synced++
                 }
-                ApiResult.NotFound -> {
-                    save(key, "day", existing?.eventId.orEmpty(), hash, CalendarSync.STATUS_REMOTE_DELETED, existing, "Event was deleted in Google Calendar")
-                    deleted++
-                }
-                is ApiResult.Retryable -> {
-                    save(key, "day", existing?.eventId.orEmpty(), hash, CalendarSync.STATUS_PENDING, existing, "${result.code} ${result.message}")
-                    retryReason = "${result.code} ${result.message}"
-                    break
-                }
-                is ApiResult.Failed -> save(key, "day", existing?.eventId.orEmpty(), hash, CalendarSync.STATUS_FAILED, existing, "${result.code} ${result.message}")
-                ApiResult.Unauthorized -> return markReauth(account)
-                ApiResult.Conflict -> save(key, "day", existing?.eventId.orEmpty(), hash, CalendarSync.STATUS_FAILED, existing, "conflict")
+            } catch (_: SecurityException) {
+                return SyncOutcome.NeedsPermission
+            } catch (e: Exception) {
+                save(key, "day", existing?.eventId.orEmpty(), hash, CalendarSync.STATUS_FAILED, existing, e.message ?: e.javaClass.simpleName)
             }
         }
-        return if (retryReason != null) SyncOutcome.Retry(synced, retryReason) else SyncOutcome.Done(synced, unchanged, deleted)
+        return if (more) SyncOutcome.Retry(synced, "more items waiting") else SyncOutcome.Done(synced, unchanged, deleted)
     }
 
-    /**
-     * Insert-or-update for one event. [known] means we have a record that the event exists, so we update directly
-     * (and learn about a remote deletion from a 404); otherwise we insert and fall back to replace on 409.
-     */
-    private fun upsert(token: String, account: CalendarAccount, epochDay: Long, event: JsonObject, knownId: String, known: Boolean): ApiResult {
-        val id = EventBuilder.dayEventId(LocalDate.ofEpochDay(epochDay))
-        return upsertEvent(token, account.calendarId, id, event, known)
-    }
-
-    internal fun upsertEvent(token: String, calendarId: String, eventId: String, event: JsonObject, known: Boolean): ApiResult {
-        if (known) {
-            val r = api.patch(token, calendarId, eventId, event)
-            if (r is ApiResult.Ok && r.body["status"]?.jsonPrimitive?.contentOrNull == "cancelled") return ApiResult.NotFound
-            return r
-        }
-        val inserted = api.insert(token, calendarId, event)
-        if (inserted is ApiResult.Conflict) {
-            // The id already exists (earlier run, lost response, other install, or a cancelled event): overwrite it.
-            return api.replace(token, calendarId, eventId, event)
-        }
-        return inserted
+    /** Returns the event id, or null when we expected the event to exist and it is gone. */
+    private fun writeDay(calendarId: Long, spec: EventSpec, knownId: Long?, expectedToExist: Boolean): Long? {
+        if (expectedToExist && knownId != null) return if (backend.update(knownId, spec)) knownId else null
+        val adopted = backend.findDay(calendarId, spec.date!!)
+        if (adopted != null && backend.update(adopted, spec)) return adopted
+        return backend.insert(calendarId, spec)
     }
 
     /** Creates, updates or removes the reminder events according to the stored configuration. */
     suspend fun syncReminders(): SyncOutcome {
-        val account = db.calendar().account() ?: return SyncOutcome.NotConnected
-        if (account.needsReauth) return SyncOutcome.NeedsReauth
-        val token = tokens.accessToken() ?: return markReauth(account)
+        val (t, early) = target()
+        if (t == null) return early!!
         var synced = 0
         var unchanged = 0
         for (r in db.calendar().reminders()) {
             val key = "reminder:${r.type}"
             val existing = db.calendar().sync(key)
-            val id = EventBuilder.reminderEventId(r.type)
-            if (!r.enabled || !account.syncReminders) {
-                if (existing != null && existing.status != CalendarSync.STATUS_REMOTE_DELETED && existing.eventId.isNotEmpty()) {
-                    when (val d = api.delete(token, account.calendarId, id)) {
-                        is ApiResult.Ok, ApiResult.NotFound -> db.calendar().upsertSync(existing.copy(status = CalendarSync.STATUS_REMOTE_DELETED, error = "removed by user", contentHash = ""))
-                        is ApiResult.Retryable -> return SyncOutcome.Retry(synced, "${d.code} ${d.message}")
-                        ApiResult.Unauthorized -> return markReauth(account)
-                        else -> Unit
+            try {
+                if (!r.enabled || !t.account.syncReminders) {
+                    val id = existing?.eventId?.toLongOrNull()
+                    if (existing != null && existing.status != CalendarSync.STATUS_REMOTE_DELETED && id != null) {
+                        backend.delete(id)
+                        db.calendar().upsertSync(existing.copy(status = CalendarSync.STATUS_REMOTE_DELETED, error = "removed by user", contentHash = ""))
                     }
+                    continue
                 }
-                continue
-            }
-            val event = EventBuilder.reminderEvent(r, clock.today(), clock.zone())
-            val hash = EventBuilder.hash(event)
-            if (existing?.status == CalendarSync.STATUS_SYNCED && existing.contentHash == hash) { unchanged++; continue }
-            when (val res = upsertEvent(token, account.calendarId, id, event, existing?.status == CalendarSync.STATUS_SYNCED)) {
-                is ApiResult.Ok -> { save(key, "reminder", id, hash, CalendarSync.STATUS_SYNCED, existing, ""); synced++ }
-                ApiResult.NotFound -> {
-                    // Deleted remotely: recreate, because the reminder is still enabled in the app.
-                    val again = upsertEvent(token, account.calendarId, id, event, false)
-                    if (again is ApiResult.Ok) { save(key, "reminder", id, hash, CalendarSync.STATUS_SYNCED, existing, ""); synced++ }
-                    else save(key, "reminder", id, hash, CalendarSync.STATUS_FAILED, existing, "could not recreate")
+                val spec = EventBuilder.reminderEvent(r, clock.today(), clock.zone())
+                val hash = EventBuilder.hash(spec)
+                if (existing?.status == CalendarSync.STATUS_SYNCED && existing.contentHash == hash) { unchanged++; continue }
+                val known = if (existing?.status == CalendarSync.STATUS_SYNCED) existing.eventId.toLongOrNull() else null
+                var id: Long? = null
+                if (known != null && backend.update(known, spec)) id = known
+                if (id == null) {
+                    // Deleted in the calendar but still enabled here, or never created: adopt an existing one or create it.
+                    val adopted = backend.findReminder(t.calendarId, spec.title)
+                    id = if (adopted != null && backend.update(adopted, spec)) adopted else backend.insert(t.calendarId, spec)
                 }
-                is ApiResult.Retryable -> return SyncOutcome.Retry(synced, "${res.code} ${res.message}")
-                ApiResult.Unauthorized -> return markReauth(account)
-                is ApiResult.Failed -> save(key, "reminder", id, hash, CalendarSync.STATUS_FAILED, existing, "${res.code} ${res.message}")
-                ApiResult.Conflict -> save(key, "reminder", id, hash, CalendarSync.STATUS_FAILED, existing, "conflict")
+                save(key, "reminder", id.toString(), hash, CalendarSync.STATUS_SYNCED, existing, "")
+                synced++
+            } catch (_: SecurityException) {
+                return SyncOutcome.NeedsPermission
+            } catch (e: Exception) {
+                save(key, "reminder", existing?.eventId.orEmpty(), "", CalendarSync.STATUS_FAILED, existing, e.message ?: e.javaClass.simpleName)
             }
         }
         return SyncOutcome.Done(synced, unchanged, 0)
@@ -383,12 +278,7 @@ class CalendarSyncEngine @Inject constructor(
         )
     }
 
-    private suspend fun markReauth(account: CalendarAccount): SyncOutcome {
-        db.calendar().upsertAccount(account.copy(needsReauth = true))
-        return SyncOutcome.NeedsReauth
-    }
-
-    /** Forget the account locally. Events already created stay in Google Calendar. */
+    /** Forget the connection locally. Events already created stay in the calendar. */
     suspend fun disconnect() {
         db.calendar().deleteAccount()
         db.calendar().deleteSyncs()

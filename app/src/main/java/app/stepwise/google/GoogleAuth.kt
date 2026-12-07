@@ -3,7 +3,6 @@ package app.stepwise.google
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import app.stepwise.calendar.TokenProvider
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
@@ -15,11 +14,8 @@ import javax.inject.Singleton
 import kotlin.coroutines.resume
 
 object GoogleScopes {
-    const val CALENDAR_EVENTS = "https://www.googleapis.com/auth/calendar.events"
-    const val CALENDAR_LIST = "https://www.googleapis.com/auth/calendar.calendarlist.readonly"
     const val DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
 
-    val calendar = listOf(CALENDAR_EVENTS, CALENDAR_LIST)
     val drive = listOf(DRIVE_APPDATA)
 }
 
@@ -33,13 +29,13 @@ sealed interface AuthStep {
 }
 
 /**
- * Google Identity Services authorization (the AuthorizationClient API; the old GoogleSignIn scopes flow is
+ * Google Identity Services authorization for Google Drive backup (the AuthorizationClient API; the old GoogleSignIn scopes flow is
  * deprecated). Only the minimum scopes are requested. No client secret exists in the app: the OAuth client is an
  * Android client matched by package name and signing certificate (see docs/GOOGLE_CALENDAR_SETUP.md).
  * Access tokens are held only in memory for the duration of a call; nothing is written to disk.
  */
 @Singleton
-class GoogleAuthorizer @Inject constructor(@ApplicationContext private val context: Context) : TokenProvider {
+class GoogleAuthorizer @Inject constructor(@ApplicationContext private val context: Context) {
 
     private fun request(scopes: List<String>) =
         AuthorizationRequest.builder().setRequestedScopes(scopes.map { Scope(it) }).build()
@@ -61,17 +57,5 @@ class GoogleAuthorizer @Inject constructor(@ApplicationContext private val conte
     fun tokenFromConsent(data: Intent?): String? =
         runCatching { Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(data).accessToken }.getOrNull()
 
-    /** Silent token for background work. A stale token is refreshed by the Play services call itself. */
-    override suspend fun accessToken(forceRefresh: Boolean): String? =
-        (authorize(GoogleScopes.calendar) as? AuthStep.Token)?.accessToken
-
     suspend fun driveToken(): String? = (authorize(GoogleScopes.drive) as? AuthStep.Token)?.accessToken
-
-    /** Revokes the grant so that the next use asks again. */
-    suspend fun revokeCalendar(): Boolean = suspendCancellableCoroutine { cont ->
-        Identity.getAuthorizationClient(context)
-            .revokeAccess(com.google.android.gms.auth.api.identity.RevokeAccessRequest.builder().setScopes(GoogleScopes.calendar.map { Scope(it) }).build())
-            .addOnSuccessListener { if (cont.isActive) cont.resume(true) }
-            .addOnFailureListener { if (cont.isActive) cont.resume(false) }
-    }
 }

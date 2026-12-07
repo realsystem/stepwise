@@ -4,8 +4,8 @@ import android.content.Context
 import app.stepwise.BuildConfig
 import app.stepwise.backup.BackupService
 import app.stepwise.backup.BackupStoreFactory
-import app.stepwise.calendar.CalendarApi
-import app.stepwise.calendar.TokenProvider
+import app.stepwise.calendar.CalendarBackend
+import app.stepwise.calendar.ProviderBackend
 import app.stepwise.data.AppClock
 import app.stepwise.data.StepRepository
 import app.stepwise.data.db.StepwiseDatabase
@@ -23,17 +23,13 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 object NetworkModule {
-    /** The only network clients in the app: Google Calendar and Google Drive, both optional and user-initiated. */
+    /** The only network client in the app: Google Drive backup, optional and user-initiated. */
     @Provides
     @Singleton
     fun okHttp(): OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
-
-    @Provides
-    @Singleton
-    fun calendarApi(client: OkHttpClient) = CalendarApi(client)
 
     @Provides
     @Singleton
@@ -48,7 +44,7 @@ object NetworkModule {
 
 @Module
 @InstallIn(SingletonComponent::class)
-abstract class AuthModule {
+abstract class CalendarModule {
     @Binds
-    abstract fun tokens(impl: GoogleAuthorizer): TokenProvider
+    abstract fun backend(impl: ProviderBackend): CalendarBackend
 }

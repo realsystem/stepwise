@@ -1,4 +1,11 @@
-# Google Calendar and Drive setup
+# Google Drive setup (and the old Google Calendar sign-in)
+
+> **Calendar no longer needs any of this.** From version 0.2.0-dev the Calendar tab writes into a calendar on the phone
+> through the Android Calendar Provider. It asks only for the Calendar permission; there is no Google sign-in, no Cloud
+> project and no OAuth client for it. If the calendar belongs to a Google account, Google Calendar shows the events through
+> the phone's normal account sync. This page now applies **only to the optional Google Drive backup**. Ignore the
+> Calendar API, the Calendar scopes and the "Connect Google Calendar" mentions below.
+
 
 Calendar sync and Drive backup need a Google Cloud OAuth client. Nothing about this ships in the repository: **there is
 no client secret in the app and none must be committed.** Authorization uses the Android client type, which is matched

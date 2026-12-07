@@ -3,7 +3,7 @@
 A privacy-first, open-source Android pedometer and activity tracker. It counts steps with the phone's own step
 counter, stores everything on the device, and keeps years of daily history. No ads, no analytics, no account.
 
-Google Calendar, Health Connect and Google Drive backup are optional. The app is fully usable without any of them.
+Calendar sync, Health Connect and Google Drive backup are optional. The app is fully usable without any of them.
 
 > Status: feature complete, built and tested on a PC (169 automated tests, lint clean). It has **not** been run on a
 > physical phone or emulator yet. See [docs/IMPLEMENTATION_REPORT.md](docs/IMPLEMENTATION_REPORT.md) for exactly what is
@@ -18,7 +18,7 @@ Google Calendar, Health Connect and Google Drive backup are optional. The app is
 | Statistics | Day, week, month, year and all time: totals, averages, best and worst day, goal rate, distance, comparison with the previous period, weekday and weekend charts, monthly trend, records, streaks |
 | Goals | Default goal, per-weekday goals, minimum target. A change applies from today; earlier days keep their goal |
 | Notifications | Goal achieved, morning and afternoon progress, inactivity, evening summary, weekly and monthly summary, sensor warning, backup failure. Each can be switched off and most have a custom time |
-| Google Calendar | One all-day event per day (title `Walking - 8,426 steps`), plus optional recurring reminder events. Idempotent: no duplicates |
+| Calendar (on the phone) | One all-day event per day (title `Walking - 8,426 steps`), plus optional recurring reminder events, written through the Android Calendar Provider (no Google sign-in). Idempotent: no duplicates |
 | Health Connect | Optional read-only source. One source is chosen per day; the two are never added together |
 | Backup | Local folder (Storage Access Framework) and optional Google Drive app-data folder. Verified before it is kept, versioned, restorable |
 | Export and import | CSV and JSON, with a preview and conflict handling before anything is changed |
@@ -51,7 +51,7 @@ Details, signing and the device test procedure: [docs/BUILD_AND_TEST.md](docs/BU
 
 - [Architecture](docs/ARCHITECTURE.md): how step counting works and why there is no always-on service
 - [Database](docs/DATABASE.md): tables, migrations and data rules
-- [Google Calendar setup](docs/GOOGLE_CALENDAR_SETUP.md) (needed once, for Calendar and Drive)
+- [Google Drive setup](docs/GOOGLE_CALENDAR_SETUP.md) (only for Drive backup; Calendar needs no setup)
 - [Health Connect setup](docs/HEALTH_CONNECT_SETUP.md)
 - [Privacy policy draft](docs/PRIVACY.md)
 - [Source audit](docs/AUDIT.md) and [implementation report](docs/IMPLEMENTATION_REPORT.md)
